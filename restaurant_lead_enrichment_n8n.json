@@ -1,0 +1,665 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "pollTimes": {
+          "item": [
+            {
+              "mode": "everyMinute"
+            }
+          ]
+        },
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "options": {}
+      },
+      "name": "Google Sheets Trigger",
+      "type": "n8n-nodes-base.googleSheetsTrigger",
+      "typeVersion": 1,
+      "position": [
+        -2576,
+        160
+      ],
+      "id": "19f7ddd0-8c96-49ac-ba0d-29f28ae72ee6",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.Name }}",
+              "operation": "isNotEmpty"
+            },
+            {
+              "value1": "={{ $json.Instagram }}",
+              "operation": "isEmpty"
+            },
+            {
+              "value1": "={{ $json.Instagram }}",
+              "value2": "NA"
+            },
+            {
+              "value1": "={{ $json.Email }}",
+              "operation": "isEmpty"
+            },
+            {
+              "value1": "={{ $json.Email }}",
+              "value2": "NA"
+            }
+          ]
+        },
+        "combineOperation": "any"
+      },
+      "name": "Filter (Name Exists)",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [
+        -2352,
+        160
+      ],
+      "id": "24eba297-6dd2-4c2e-a16a-6772eb7d45a5"
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "name": "Split In Batches",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 2,
+      "position": [
+        -2128,
+        160
+      ],
+      "id": "73673d9a-843f-42a3-8023-e896eaee04b4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://google.serper.dev/maps",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-KEY",
+              "value": "={{ $env.SERPER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('Split In Batches').item.json.Name }} {{ $('Split In Batches').item.json.Location }}"
+            },
+            {
+              "name": "hl",
+              "value": "en"
+            },
+            {
+              "name": "gl",
+              "value": "in"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "name": "Serper Maps API",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -1904,
+        96
+      ],
+      "id": "a6ce7b69-1b94-4a17-a847-31ffe18d8a7a"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://google.serper.dev/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-KEY",
+              "value": "={{ $env.SERPER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $('Split In Batches').item.json.Name }} instagram"
+            }
+          ]
+        },
+        "options": {
+          "allowUnauthorizedCerts": true
+        }
+      },
+      "name": "Google Search (IG)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -1680,
+        96
+      ],
+      "id": "37f709a3-7f70-463a-825d-392a868f652b"
+    },
+    {
+      "parameters": {
+        "url": "={{ $('Serper Maps API').item.json.places?.[0]?.website || '' }}",
+        "options": {}
+      },
+      "name": "Scrape Website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [
+        -1456,
+        96
+      ],
+      "id": "a407eaa4-15e4-428e-a0d5-6100888fa260",
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Basic Inputs\nconst name = $('Split In Batches').item?.json?.Name || 'NA';\nconst inputLoc = $('Split In Batches').item?.json?.Location || 'NA';\n\n// 2. Maps Data\nconst serperJson = $('Serper Maps API').item?.json || {};\nconst serper = serperJson.places?.[0] || {};\nconst location = serper.address || inputLoc || 'NA';\nconst phone = (serper.phoneNumber || \"\").replace(\"+\", \"\") || 'NA';\nconst website = serper.website || 'NA';\n\n// 3. 🛡️ INSTAGRAM SMART FILTER (Shortest Link Wins) 🛡️\nconst igJson = $('Google Search (IG)').item?.json || {};\nconst igSearch = igJson.organic || [];\nlet insta = 'NA';\n\nlet bestLink = '';\nlet minLength = 999;\nconst blockedWords = ['/p/', '/reels/', '/reel/', '/explore/', '/tags/', '/locations/'];\n\nfor (const result of igSearch) {\n    if (!result.link) continue;\n    const link = result.link.toLowerCase();\n    \n    // Kachra check\n    const isTrash = blockedWords.some(word => link.includes(word));\n    \n    if (link.includes(\"instagram.com\") && !isTrash) {\n        // Faltu tracking hatao\n        let cleanLink = result.link.split('?')[0]; \n        \n        // Sabse chota link = Asli Profile\n        if (cleanLink.length < minLength) {\n            minLength = cleanLink.length;\n            bestLink = cleanLink;\n        }\n    }\n}\n\nif (bestLink) {\n    // Aakhri safai\n    insta = bestLink.endsWith('/') ? bestLink : bestLink + '/';\n}\n\n// 4. 📧 SMART EMAIL EXTRACTOR\nconst homeHtml = $('Scrape Website').item?.json?.data || \"\";\nconst contactHtml = $('Scrape Contact Page').item?.json?.data || \"\";\nconst megaHtml = homeHtml + \" \" + contactHtml;\n\nconst emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/g;\nconst allEmails = megaHtml.match(emailRegex);\n\nconst uniqueEmails = allEmails ? [...new Set(allEmails.map(e => e.toLowerCase()))] : [];\nconst validEmails = uniqueEmails.filter(e => \n    !e.endsWith('.png') && !e.endsWith('.jpg') && \n    !e.endsWith('.webp') && !e.startsWith('example@')\n);\n\nconst finalEmail = validEmails.length > 0 ? validEmails[0] : 'NA';\n\n// 5. Output\nreturn [{\n  Name: name,\n  Location: location,\n  Phone: phone,\n  Website: website,\n  Instagram: insta,\n  Email: finalEmail\n}];"
+      },
+      "name": "Clean & Compile Data",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -784,
+        96
+      ],
+      "id": "75a84817-3430-4d7c-b2ca-36385d7859c0"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "list"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {
+            "Location": "={{ $json.Location }}",
+            "Phone": "={{ $json.Phone }}",
+            "Website": "={{ $json.Website }}",
+            "Instagram": "={{ $json.Instagram }}",
+            "Email": "={{ $json.Email }}",
+            "Name": "={{ $json.Name }}"
+          },
+          "matchingColumns": [
+            "Name"
+          ],
+          "schema": [
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Location",
+              "displayName": "Location",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Phone",
+              "displayName": "Phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Website",
+              "displayName": "Website",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Instagram",
+              "displayName": "Instagram",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Followers",
+              "displayName": "Followers",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Following",
+              "displayName": "Following",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "Posts",
+              "displayName": "Posts",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true,
+              "removed": false
+            },
+            {
+              "id": "row_number",
+              "displayName": "row_number",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "number",
+              "canBeUsedToMatch": true,
+              "readOnly": true,
+              "removed": true
+            }
+          ],
+          "attemptToConvertTypes": false,
+          "convertFieldsToString": false
+        },
+        "options": {}
+      },
+      "name": "Google Sheets Update",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4,
+      "position": [
+        112,
+        160
+      ],
+      "id": "e16b77bd-29cd-405b-935c-65cb557680be"
+    },
+    {
+      "parameters": {
+        "jsCode": "const html = $node[\"Scrape Website\"].json.data || \"\";\nconst rootUrl = $node[\"Serper Maps API\"].json.places?.[0]?.website || \"\";\n\n// Contact, About ya Contact-us dhoondhne ke liye regex\nconst contactMatch = html.match(/href=\"([^\"]*(contact|about|get-in-touch)[^\"]*)\"/i);\nlet contactUrl = contactMatch ? contactMatch[1] : \"\";\n\n// Agar relative link hai (like /contact) toh root URL jodo\nif (contactUrl && !contactUrl.startsWith('http')) {\n    contactUrl = rootUrl.replace(/\\/$/, \"\") + (contactUrl.startsWith('/') ? '' : '/') + contactUrl;\n}\n\nreturn [{ contactUrl: contactUrl || rootUrl }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1232,
+        96
+      ],
+      "id": "aa5bcd7b-7913-4f89-a030-880982a504fa",
+      "name": "Extract Contact Link"
+    },
+    {
+      "parameters": {
+        "url": "={{ $node[\"Extract Contact Link\"].json.contactUrl }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -1008,
+        96
+      ],
+      "id": "7fbc4971-e5a0-4120-b9d5-e0b45b4e1377",
+      "name": "Scrape Contact Page",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "3eced995-2a72-49fe-a9a2-2ccb5027a2dc",
+              "leftValue": "={{ $json.Instagram }}",
+              "rightValue": "instagram.com",
+              "operator": {
+                "type": "string",
+                "operation": "contains"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        -560,
+        96
+      ],
+      "id": "7bc4a5a7-566b-4db9-94b4-43d978436b56",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Serper API se description uthao\nconst statsSnippet = $('Instagram Stats API').item?.json?.organic?.[0]?.snippet || \"\";\n\n// Regex ka jaadu\nconst followers = statsSnippet.match(/([\\d.kKmM]+)\\s*Followers/i)?.[1] || 'NA';\nconst following = statsSnippet.match(/([\\d.kKmM]+)\\s*Following/i)?.[1] || 'NA';\nconst posts = statsSnippet.match(/([\\d.kKmM]+)\\s*Posts/i)?.[1] || 'NA';\n\n// LOOP FIX: Pichle node se data naye tareeke se uthao\nconst compileData = $('Clean & Compile Data').item?.json || {};\n\n// Purana saara data aur naye stats return karo\nreturn [{\n  ...compileData, \n  Followers: followers,\n  Following: following,\n  Posts: posts\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -112,
+        16
+      ],
+      "id": "e7b35784-760d-45a5-b546-2768ac8c15b3",
+      "name": "Extract IG Stats"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://google.serper.dev/search",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-API-KEY",
+              "value": "={{ $env.SERPER_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "q",
+              "value": "={{ $json.Instagram }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -336,
+        16
+      ],
+      "id": "2891dc1e-71d9-4aa7-9c26-94da2da22787",
+      "name": "Instagram Stats API",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Google Sheets Trigger": {
+      "main": [
+        [
+          {
+            "node": "Filter (Name Exists)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Filter (Name Exists)": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split In Batches": {
+      "main": [
+        [
+          {
+            "node": "Serper Maps API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Serper Maps API": {
+      "main": [
+        [
+          {
+            "node": "Google Search (IG)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Search (IG)": {
+      "main": [
+        [
+          {
+            "node": "Scrape Website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Website": {
+      "main": [
+        [
+          {
+            "node": "Extract Contact Link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Clean & Compile Data": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets Update": {
+      "main": [
+        [
+          {
+            "node": "Split In Batches",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract Contact Link": {
+      "main": [
+        [
+          {
+            "node": "Scrape Contact Page",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Scrape Contact Page": {
+      "main": [
+        [
+          {
+            "node": "Clean & Compile Data",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Instagram Stats API",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Google Sheets Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract IG Stats": {
+      "main": [
+        [
+          {
+            "node": "Google Sheets Update",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Instagram Stats API": {
+      "main": [
+        [
+          {
+            "node": "Extract IG Stats",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "README": {
+    "title": "Restaurant Lead Enrichment Workflow",
+    "description": "n8n workflow that enriches local restaurant leads with location, phone, website, Instagram profile, email, and Instagram profile statistics.",
+    "purpose": "Provide a reusable starting point for automating local-business lead research from a Google Sheet.",
+    "input_schema": {
+      "required_columns": [
+        "Name",
+        "Location"
+      ],
+      "optional_columns": [
+        "Instagram",
+        "Email"
+      ],
+      "example": {
+        "Name": "Example Restaurant",
+        "Location": "Mumbai, Maharashtra"
+      }
+    },
+    "output_columns": [
+      "Name",
+      "Location",
+      "Phone",
+      "Website",
+      "Instagram",
+      "Email",
+      "Followers",
+      "Following",
+      "Posts"
+    ],
+    "workflow": [
+      "Google Sheets Trigger reads new/updated lead rows.",
+      "Filter checks that a business name exists and enrichment fields need processing.",
+      "Split In Batches processes one lead at a time.",
+      "Serper Maps API searches Google Maps data for the business.",
+      "Google Search (IG) searches for the business Instagram profile.",
+      "Scrape Website retrieves the discovered business website.",
+      "Extract Contact Link finds a contact/about page.",
+      "Scrape Contact Page retrieves the contact page.",
+      "Clean & Compile Data extracts and normalizes business, Instagram, and email data.",
+      "Instagram Stats API searches the Instagram profile for indexed statistics.",
+      "Extract IG Stats parses followers, following, and post counts.",
+      "Google Sheets Update writes the enriched record back to the sheet."
+    ],
+    "setup": [
+      "Import this JSON into n8n.",
+      "Create/connect your own Google Sheets credential and select the spreadsheet containing the input leads.",
+      "Create a Serper API key and expose it to n8n as the SERPER_API_KEY environment variable, or replace the three X-API-KEY expressions with your own n8n credential-based authentication.",
+      "Ensure the Google Sheet contains at least Name and Location columns.",
+      "Add optional columns Instagram, Email, Followers, Following, and Posts if you want the complete output schema.",
+      "Review website robots.txt, terms of service, API terms, and applicable privacy/data-protection requirements before running at scale."
+    ],
+    "security_notes": [
+      "No API key is embedded in this export.",
+      "No personal Google account, spreadsheet ID, or n8n instance ID is embedded.",
+      "Do not commit API keys, OAuth tokens, cookies, credentials, or private spreadsheet URLs to Git.",
+      "Prefer n8n credentials or environment variables for secrets."
+    ],
+    "notes": [
+      "Instagram statistics are obtained from search-engine indexed snippets and may be missing or stale.",
+      "Website scraping can fail for sites that block automated requests.",
+      "The workflow uses 'NA' when a field cannot be extracted.",
+      "The Instagram selector intentionally ignores common post/reel/explore/tag/location URLs and favors the shortest matching Instagram URL."
+    ]
+  }
+}
